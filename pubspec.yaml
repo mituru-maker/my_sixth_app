@@ -87,3 +87,9 @@ flutter:
   #
   # For details regarding fonts from package dependencies,
   # see https://flutter.dev/to/font-from-package
+
+# GitHub Pages deployment configuration
+peanut:
+  github:
+    repositoryName: my_sixth_app
+    baseUrl: /my_sixth_app/
