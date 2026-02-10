@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'dart:async';
+import 'dart:math';
 
 void main() {
   runApp(const MyApp());
@@ -7,119 +10,404 @@ void main() {
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
 
-  // This widget is the root of your application.
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Flutter Demo',
+      title: 'Block Breaker Game',
       theme: ThemeData(
-        // This is the theme of your application.
-        //
-        // TRY THIS: Try running your application with "flutter run". You'll see
-        // the application has a purple toolbar. Then, without quitting the app,
-        // try changing the seedColor in the colorScheme below to Colors.green
-        // and then invoke "hot reload" (save your changes or press the "hot
-        // reload" button in a Flutter-supported IDE, or press "r" if you used
-        // the command line to start the app).
-        //
-        // Notice that the counter didn't reset back to zero; the application
-        // state is not lost during the reload. To reset the state, use hot
-        // restart instead.
-        //
-        // This works for code too, not just values: Most code changes can be
-        // tested with just a hot reload.
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
+        colorScheme: ColorScheme.fromSeed(seedColor: Colors.blue),
         useMaterial3: true,
       ),
-      home: const MyHomePage(title: 'Flutter Demo Home Page'),
+      home: const BlockBreakerGame(),
     );
   }
 }
 
-class MyHomePage extends StatefulWidget {
-  const MyHomePage({super.key, required this.title});
-
-  // This widget is the home page of your application. It is stateful, meaning
-  // that it has a State object (defined below) that contains fields that affect
-  // how it looks.
-
-  // This class is the configuration for the state. It holds the values (in this
-  // case the title) provided by the parent (in this case the App widget) and
-  // used by the build method of the State. Fields in a Widget subclass are
-  // always marked "final".
-
-  final String title;
+class BlockBreakerGame extends StatefulWidget {
+  const BlockBreakerGame({super.key});
 
   @override
-  State<MyHomePage> createState() => _MyHomePageState();
+  State<BlockBreakerGame> createState() => _BlockBreakerGameState();
 }
 
-class _MyHomePageState extends State<MyHomePage> {
-  int _counter = 0;
-
-  void _incrementCounter() {
-    setState(() {
-      // This call to setState tells the Flutter framework that something has
-      // changed in this State, which causes it to rerun the build method below
-      // so that the display can reflect the updated values. If we changed
-      // _counter without calling setState(), then the build method would not be
-      // called again, and so nothing would appear to happen.
-      _counter++;
+class _BlockBreakerGameState extends State<BlockBreakerGame> {
+  static const double paddleWidth = 100.0;
+  static const double paddleHeight = 15.0;
+  static const double ballSize = 12.0;
+  static const double blockWidth = 75.0;
+  static const double blockHeight = 25.0;
+  static const int blockRows = 5;
+  static const int blockCols = 8;
+  
+  double paddleX = 0;
+  double ballX = 0;
+  double ballY = 0;
+  double ballVelocityX = 3.0;
+  double ballVelocityY = -3.0;
+  List<Block> blocks = [];
+  int score = 0;
+  GameState gameState = GameState.playing;
+  Timer? gameTimer;
+  FocusNode focusNode = FocusNode();
+  
+  @override
+  void initState() {
+    super.initState();
+    _startGameLoop();
+  }
+  
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _initializeGame();
+  }
+  
+  void _initializeGame() {
+    final screenSize = MediaQuery.of(context).size;
+    paddleX = screenSize.width / 2 - paddleWidth / 2;
+    ballX = screenSize.width / 2 - ballSize / 2;
+    ballY = screenSize.height * 0.7;
+    ballVelocityX = 3.0;
+    ballVelocityY = -3.0;
+    _createBlocks();
+    score = 0;
+    gameState = GameState.playing;
+  }
+  
+  void _createBlocks() {
+    blocks.clear();
+    final colors = [
+      Colors.red[400]!,
+      Colors.orange[400]!,
+      Colors.yellow[400]!,
+      Colors.green[400]!,
+      Colors.blue[400]!,
+    ];
+    
+    for (int row = 0; row < blockRows; row++) {
+      for (int col = 0; col < blockCols; col++) {
+        blocks.add(Block(
+          x: col * blockWidth + 50,
+          y: row * blockHeight + 100,
+          color: colors[row % colors.length],
+          isDestroyed: false,
+        ));
+      }
+    }
+  }
+  
+  void _startGameLoop() {
+    gameTimer?.cancel();
+    gameTimer = Timer.periodic(const Duration(milliseconds: 16), (timer) {
+      if (gameState == GameState.playing) {
+        _updateGame();
+      }
     });
   }
-
+  
+  void _updateGame() {
+    final screenSize = MediaQuery.of(context).size;
+    
+    // Update ball position
+    ballX += ballVelocityX;
+    ballY += ballVelocityY;
+    
+    // Ball collision with walls
+    if (ballX <= 0 || ballX >= screenSize.width - ballSize) {
+      ballVelocityX = -ballVelocityX;
+    }
+    if (ballY <= 0) {
+      ballVelocityY = -ballVelocityY;
+    }
+    
+    // Ball fell off screen
+    if (ballY >= screenSize.height) {
+      _gameOver();
+      return;
+    }
+    
+    // Ball collision with paddle
+    if (_checkPaddleCollision()) {
+      ballVelocityY = -ballVelocityY.abs();
+      // Add some spin based on where the ball hits the paddle
+      final hitPosition = (ballX + ballSize / 2 - paddleX) / paddleWidth;
+      ballVelocityX = 6.0 * (hitPosition - 0.5);
+    }
+    
+    // Ball collision with blocks
+    for (int i = 0; i < blocks.length; i++) {
+      if (!blocks[i].isDestroyed && _checkBlockCollision(blocks[i])) {
+        blocks[i].isDestroyed = true;
+        score += 10;
+        ballVelocityY = -ballVelocityY;
+        
+        // Check if all blocks are destroyed
+        if (blocks.every((block) => block.isDestroyed)) {
+          _gameWon();
+          return;
+        }
+        break;
+      }
+    }
+    
+    setState(() {});
+  }
+  
+  bool _checkPaddleCollision() {
+    return ballY + ballSize >= MediaQuery.of(context).size.height - paddleHeight - 50 &&
+           ballY + ballSize <= MediaQuery.of(context).size.height - 50 &&
+           ballX + ballSize >= paddleX &&
+           ballX <= paddleX + paddleWidth;
+  }
+  
+  bool _checkBlockCollision(Block block) {
+    return ballX < block.x + blockWidth &&
+           ballX + ballSize > block.x &&
+           ballY < block.y + blockHeight &&
+           ballY + ballSize > block.y;
+  }
+  
+  void _gameOver() {
+    gameState = GameState.gameOver;
+    gameTimer?.cancel();
+    setState(() {});
+  }
+  
+  void _gameWon() {
+    gameState = GameState.won;
+    gameTimer?.cancel();
+    setState(() {});
+  }
+  
+  void _restartGame() {
+    _initializeGame();
+    _startGameLoop();
+  }
+  
+  void _movePaddle(double deltaX) {
+    final screenSize = MediaQuery.of(context).size;
+    setState(() {
+      paddleX += deltaX;
+      paddleX = paddleX.clamp(0.0, screenSize.width - paddleWidth);
+    });
+  }
+  
+  @override
+  void dispose() {
+    gameTimer?.cancel();
+    focusNode.dispose();
+    super.dispose();
+  }
+  
   @override
   Widget build(BuildContext context) {
-    // This method is rerun every time setState is called, for instance as done
-    // by the _incrementCounter method above.
-    //
-    // The Flutter framework has been optimized to make rerunning build methods
-    // fast, so that you can just rebuild anything that needs updating rather
-    // than having to individually change instances of widgets.
     return Scaffold(
+      backgroundColor: const Color(0xFF0F172A), // Dark navy background
       appBar: AppBar(
-        // TRY THIS: Try changing the color here to a specific color (to
-        // Colors.amber, perhaps?) and trigger a hot reload to see the AppBar
-        // change color while the other colors stay the same.
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-        // Here we take the value from the MyHomePage object that was created by
-        // the App.build method, and use it to set our appbar title.
-        title: Text(widget.title),
+        title: const Text('ブロック崩しゲーム', style: TextStyle(color: Colors.white)),
+        backgroundColor: const Color(0xFF1E293B),
+        elevation: 0,
       ),
-      body: Center(
-        // Center is a layout widget. It takes a single child and positions it
-        // in the middle of the parent.
-        child: Column(
-          // Column is also a layout widget. It takes a list of children and
-          // arranges them vertically. By default, it sizes itself to fit its
-          // children horizontally, and tries to be as tall as its parent.
-          //
-          // Column has various properties to control how it sizes itself and
-          // how it positions its children. Here we use mainAxisAlignment to
-          // center the children vertically; the main axis here is the vertical
-          // axis because Columns are vertical (the cross axis would be
-          // horizontal).
-          //
-          // TRY THIS: Invoke "debug painting" (choose the "Toggle Debug Paint"
-          // action in the IDE, or press "p" in the console), to see the
-          // wireframe for each widget.
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: <Widget>[
-            const Text(
-              'You have pushed the button this many times:',
-            ),
-            Text(
-              '$_counter',
-              style: Theme.of(context).textTheme.headlineMedium,
-            ),
-          ],
+      body: Focus(
+        focusNode: focusNode,
+        autofocus: true,
+        onKeyEvent: (node, event) {
+          if (gameState != GameState.playing) return KeyEventResult.ignored;
+          
+          if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
+            _movePaddle(-15.0);
+            return KeyEventResult.handled;
+          } else if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
+            _movePaddle(15.0);
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: GestureDetector(
+          onPanUpdate: (details) {
+            if (gameState == GameState.playing) {
+              _movePaddle(details.delta.dx);
+            }
+          },
+          onTapDown: (details) {
+            if (gameState != GameState.playing) {
+              _restartGame();
+            }
+          },
+          child: Stack(
+            children: [
+              // Game canvas
+              CustomPaint(
+                size: Size.infinite,
+                painter: GamePainter(
+                  paddleX: paddleX,
+                  paddleY: MediaQuery.of(context).size.height - paddleHeight - 50,
+                  paddleWidth: paddleWidth,
+                  paddleHeight: paddleHeight,
+                  ballX: ballX,
+                  ballY: ballY,
+                  ballSize: ballSize,
+                  blocks: blocks,
+                  blockWidth: blockWidth,
+                  blockHeight: blockHeight,
+                ),
+              ),
+              
+              // Score display
+              Positioned(
+                top: 20,
+                right: 20,
+                child: Text(
+                  'スコア: $score',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 24,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              
+              // Game over / won overlay
+              if (gameState != GameState.playing)
+                Center(
+                  child: Container(
+                    padding: const EdgeInsets.all(30),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withOpacity(0.8),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          gameState == GameState.gameOver ? 'ゲームオーバー' : 'クリア！',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 32,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(height: 20),
+                        Text(
+                          '最終スコア: $score',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 20,
+                          ),
+                        ),
+                        const SizedBox(height: 30),
+                        ElevatedButton(
+                          onPressed: _restartGame,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.blue[400],
+                            padding: const EdgeInsets.symmetric(horizontal: 30, vertical: 15),
+                          ),
+                          child: const Text(
+                            '再スタート',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 18,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _incrementCounter,
-        tooltip: 'Increment',
-        child: const Icon(Icons.add),
-      ), // This trailing comma makes auto-formatting nicer for build methods.
     );
   }
+}
+
+enum GameState {
+  playing,
+  gameOver,
+  won,
+}
+
+class Block {
+  double x;
+  double y;
+  Color color;
+  bool isDestroyed;
+  
+  Block({
+    required this.x,
+    required this.y,
+    required this.color,
+    required this.isDestroyed,
+  });
+}
+
+class GamePainter extends CustomPainter {
+  final double paddleX;
+  final double paddleY;
+  final double paddleWidth;
+  final double paddleHeight;
+  final double ballX;
+  final double ballY;
+  final double ballSize;
+  final List<Block> blocks;
+  final double blockWidth;
+  final double blockHeight;
+  
+  GamePainter({
+    required this.paddleX,
+    required this.paddleY,
+    required this.paddleWidth,
+    required this.paddleHeight,
+    required this.ballX,
+    required this.ballY,
+    required this.ballSize,
+    required this.blocks,
+    required this.blockWidth,
+    required this.blockHeight,
+  });
+  
+  @override
+  void paint(Canvas canvas, Size size) {
+    // Draw paddle
+    final paddlePaint = Paint()
+      ..color = Colors.blue[300]!
+      ..style = PaintingStyle.fill;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(paddleX, paddleY, paddleWidth, paddleHeight),
+        const Radius.circular(5),
+      ),
+      paddlePaint,
+    );
+    
+    // Draw ball
+    final ballPaint = Paint()
+      ..color = Colors.yellow[400]!
+      ..style = PaintingStyle.fill;
+    canvas.drawCircle(
+      Offset(ballX + ballSize / 2, ballY + ballSize / 2),
+      ballSize / 2,
+      ballPaint,
+    );
+    
+    // Draw blocks
+    for (final block in blocks) {
+      if (!block.isDestroyed) {
+        final blockPaint = Paint()
+          ..color = block.color
+          ..style = PaintingStyle.fill;
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(block.x, block.y, blockWidth, blockHeight),
+            const Radius.circular(3),
+          ),
+          blockPaint,
+        );
+      }
+    }
+  }
+  
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
 }
